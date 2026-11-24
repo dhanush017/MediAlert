@@ -1,7 +1,9 @@
-# Docs
+# MediAlert documentation
 
-Planned contents:
+The current architecture diagram and local setup instructions live in the root [README](../README.md). The SQL migrations in `backend/migrations/` are the source of truth for the database schema.
 
-- API reference (OpenAPI export, Day 2)
-- Architecture diagram and dose state machine (Day 7)
-- Prescription extraction evaluation table (Day 5)
+Planned documentation:
+
+- API reference (OpenAPI export)
+- Dose state machine
+- Prescription extraction evaluation, if prescription scanning is implemented

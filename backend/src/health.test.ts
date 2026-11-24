@@ -1,36 +1,56 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import type { AddressInfo } from "node:net";
-import { buildServer } from "./server.js";
+import pg from "pg";
+import { buildApp } from "./app.js";
+import type { Config } from "./config.js";
+import { FakeTelegramClient } from "./telegram/client.js";
 
-test("GET /health returns 200 with status ok", async () => {
-  const server = buildServer();
-  await new Promise<void>((resolve) => server.listen(0, resolve));
-  const { port } = server.address() as AddressInfo;
+const config: Config = {
+  databaseUrl: "postgres://unused:unused@127.0.0.1:1/unused",
+  jwtSecret: "test-only-secret-long-enough-for-health-test",
+  telegramBotToken: "",
+  telegramWebhookSecret: "",
+  telegramBotUsername: "MediAlertTestBot",
+  loginRateLimitPerMinute: 10,
+  qstashEndpointUrl: "",
+  qstashCurrentSigningKey: "",
+  qstashNextSigningKey: "",
+};
+
+test("GET /health returns 200 without a database connection", async () => {
+  const pool = new pg.Pool({ connectionString: config.databaseUrl, max: 1 });
+  const app = await buildApp({
+    pool,
+    config,
+    clock: { now: () => new Date() },
+    telegram: new FakeTelegramClient(),
+  });
 
   try {
-    const res = await fetch(`http://127.0.0.1:${port}/health`);
-    assert.equal(res.status, 200);
-    const body = (await res.json()) as { status: string };
-    assert.equal(body.status, "ok");
+    const response = await app.inject({ method: "GET", url: "/health" });
+    assert.equal(response.statusCode, 200);
+    assert.deepEqual(response.json(), { status: "ok", version: "0.1.0" });
   } finally {
-    await new Promise<void>((resolve, reject) =>
-      server.close((err) => (err ? reject(err) : resolve())),
-    );
+    await app.close();
+    await pool.end();
   }
 });
 
-test("unknown routes return 404", async () => {
-  const server = buildServer();
-  await new Promise<void>((resolve) => server.listen(0, resolve));
-  const { port } = server.address() as AddressInfo;
+test("unknown routes return 404 from the Fastify app", async () => {
+  const pool = new pg.Pool({ connectionString: config.databaseUrl, max: 1 });
+  const app = await buildApp({
+    pool,
+    config,
+    clock: { now: () => new Date() },
+    telegram: new FakeTelegramClient(),
+  });
 
   try {
-    const res = await fetch(`http://127.0.0.1:${port}/nope`);
-    assert.equal(res.status, 404);
+    const response = await app.inject({ method: "GET", url: "/nope" });
+    assert.equal(response.statusCode, 404);
+    assert.deepEqual(response.json(), { error: "not_found" });
   } finally {
-    await new Promise<void>((resolve, reject) =>
-      server.close((err) => (err ? reject(err) : resolve())),
-    );
+    await app.close();
+    await pool.end();
   }
 });

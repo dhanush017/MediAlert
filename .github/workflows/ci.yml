@@ -12,6 +12,22 @@ jobs:
   check:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: medialert
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d medialert"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgres://postgres:postgres@localhost:5432/medialert
     steps:
       - uses: actions/checkout@v4
 
@@ -22,6 +38,9 @@ jobs:
 
       - run: npm ci
 
+      - name: Apply database migrations
+        run: npm run migrate --workspace @medialert/backend
+
       - name: Format check
         run: npm run format:check
 
@@ -31,9 +50,5 @@ jobs:
       - name: Build
         run: npm run build
 
-      # Database tests run only when the DATABASE_URL secret is set. Without it, the
-      # audit and app-role tests skip and the rest of the suite still runs.
       - name: Test
-        env:
-          DATABASE_URL: ${{ secrets.DATABASE_URL }}
         run: npm test
