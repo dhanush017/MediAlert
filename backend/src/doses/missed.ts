@@ -85,8 +85,8 @@ async function openMissedStreakAlerts(deps: AppDeps, now: Date): Promise<number>
       "JOIN medicines m ON m.id = s.medicine_id JOIN users p ON p.id = m.patient_id " +
       "WHERE d.scheduled_time <= $1 AND m.deleted_at IS NULL AND p.deleted_at IS NULL " +
       "AND EXISTS (SELECT 1 FROM consents c WHERE c.user_id = p.id AND c.consent_type = $2 AND c.version = $3)" +
-      ") SELECT medicine_id AS id FROM ranked WHERE dose_rank <= $3 " +
-      "GROUP BY medicine_id HAVING count(*) = $3 AND bool_and(status = 'missed')",
+      ") SELECT medicine_id AS id FROM ranked WHERE dose_rank <= $4 " +
+      "GROUP BY medicine_id HAVING count(*) = $4 AND bool_and(status = 'missed')",
     [now, CONSENT_TYPE, CONSENT_VERSION, MISSED_STREAK_THRESHOLD],
   );
 

@@ -22,6 +22,7 @@ export async function verifyQStashRequest(options: QStashVerificationOptions): P
         issuer: "Upstash",
         subject: endpointUrl,
       });
+      if (typeof payload.exp !== "number") continue;
       if (payload.body === bodyHash) return true;
     } catch {
       // Try the other active key; details are deliberately not exposed to the requestor.
