@@ -1,0 +1,19 @@
+services:
+  - type: web
+    name: medialert-backend
+    runtime: node
+    plan: free
+    buildCommand: npm ci && npm run build --workspace @medialert/backend
+    startCommand: node backend/dist/migrate.js && node backend/dist/index.js
+    healthCheckPath: /health
+    envVars:
+      - key: DATABASE_URL
+        sync: false
+      - key: JWT_SECRET
+        generateValue: true
+      - key: TELEGRAM_BOT_TOKEN
+        sync: false
+      - key: TELEGRAM_WEBHOOK_SECRET
+        sync: false
+      - key: TELEGRAM_BOT_USERNAME
+        value: MediAlert00BOT

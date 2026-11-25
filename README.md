@@ -59,6 +59,10 @@ After the backend starts, confirm that `http://localhost:3000/health` returns `2
 
 Checks: `npm run format:check`, `npm run lint`, `npm run build`, and `npm test`. The database tests skip when `DATABASE_URL` is not set.
 
+## Deploying the backend to Render
+
+The root render.yaml defines a free Render web service for the backend. Create a Render Blueprint from this repository and provide DATABASE_URL, TELEGRAM_BOT_TOKEN, and TELEGRAM_WEBHOOK_SECRET as Render environment variables. Render generates a new JWT_SECRET. The service runs the migration runner before starting the API and exposes /health as its health check. QStash variables can be added after the public service URL is available.
+
 ## Environment
 
 Secrets live in environment variables only. See `backend/.env.example` for the full list. For scheduled reminders, set `QSTASH_ENDPOINT_URL` to the deployed HTTPS URL ending in `/api/process-reminders`, and set both QStash signing keys from the QStash console. The endpoint verifies the signature against the configured URL and exact request body before generating the day's dose events and sending due reminders. Never log message text, medicine names, or chat IDs.
