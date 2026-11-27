@@ -10,6 +10,7 @@ export default defineConfig({
       "/auth": "http://localhost:3000",
       "/me": "http://localhost:3000",
       "/medicines": "http://localhost:3000",
+      "/caregiver": "http://localhost:3000",
       "/caregiver-invites": "http://localhost:3000",
       "/caregiver-links": "http://localhost:3000",
       "/telegram": "http://localhost:3000",

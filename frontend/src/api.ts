@@ -57,6 +57,57 @@ export interface TodayDosesResponse {
   doses: DoseEvent[];
 }
 
+export interface CaregiverPatient {
+  id: string;
+  email: string | null;
+  name: string | null;
+  linkId: string;
+  status: string;
+}
+
+export interface CaregiverDayBreakdown {
+  date: string;
+  total: number;
+  taken: number;
+  skipped: number;
+  missed: number;
+  pending: number;
+  percentage: number;
+}
+
+export interface CaregiverOpenAlert {
+  id: string;
+  medicineId: string;
+  medicineName: string;
+  kind: string;
+  openedAt: string;
+  notifiedAt: string | null;
+}
+
+export interface WeeklyAdherence {
+  percentage: number;
+  total: number;
+  taken: number;
+  skipped: number;
+  missed: number;
+  pending: number;
+  days: CaregiverDayBreakdown[];
+}
+
+export interface CaregiverPatientSummary {
+  patient: {
+    id: string;
+    email: string | null;
+    name: string | null;
+    timezone: string;
+  };
+  date: string;
+  todayDoses: DoseEvent[];
+  weeklyAdherence: WeeklyAdherence;
+  activeMedicines: Medicine[];
+  openAlerts: CaregiverOpenAlert[];
+}
+
 interface ApiErrorBody {
   error?: string;
 }
@@ -283,4 +334,26 @@ export async function resolveDose(
   return requestWithAuth<{ id: string; status: string }>(session, `/doses/${doseId}/resolve`, {
     body: { status },
   });
+}
+
+export async function getCaregiverPatients(session: AuthSession): Promise<CaregiverPatient[]> {
+  const res = await requestWithAuth<{ patients: CaregiverPatient[] }>(
+    session,
+    "/caregiver/patients",
+  );
+  return res.patients;
+}
+
+export async function getCaregiverPatientSummary(
+  session: AuthSession,
+  patientId: string,
+): Promise<CaregiverPatientSummary> {
+  return requestWithAuth<CaregiverPatientSummary>(
+    session,
+    `/caregiver/patients/${patientId}/summary`,
+  );
+}
+
+export async function getDoseAnalytics(session: AuthSession): Promise<WeeklyAdherence> {
+  return requestWithAuth<WeeklyAdherence>(session, "/doses/analytics");
 }

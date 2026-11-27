@@ -17,3 +17,18 @@ services:
         sync: false
       - key: TELEGRAM_BOT_USERNAME
         value: MediAlert00BOT
+      - key: CORS_ORIGIN
+        sync: false
+
+  - type: web
+    name: medialert-frontend
+    runtime: static
+    buildCommand: npm install && npm run build --workspace=frontend
+    staticPublishPath: frontend/dist
+    routes:
+      - type: rewrite
+        source: /*
+        destination: /index.html
+    envVars:
+      - key: VITE_API_BASE_URL
+        value: https://medialert-backend-8uvi.onrender.com

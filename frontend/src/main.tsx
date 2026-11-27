@@ -17,6 +17,9 @@ import {
   createSchedule,
   createTelegramLinkCode,
   getCaregiverLinks,
+  getCaregiverPatients,
+  getCaregiverPatientSummary,
+  getDoseAnalytics,
   getMedicines,
   getProfile,
   getSchedules,
@@ -30,14 +33,18 @@ import {
   type AccountProfile,
   type AuthSession,
   type CaregiverLink,
+  type CaregiverPatient,
+  type CaregiverPatientSummary,
   type DoseEvent,
   type LinkCodeResponse,
   type Medicine,
   type MedicineSchedule,
+  type WeeklyAdherence,
 } from "./api.js";
 import "./styles.css";
 
-type Screen = "welcome" | "auth" | "today" | "analytics" | "medicines" | "scan" | "profile";
+type Screen =
+  "welcome" | "auth" | "today" | "analytics" | "medicines" | "scan" | "profile" | "caregiver";
 type IconName =
   | "home"
   | "scan"
@@ -636,6 +643,14 @@ function Today({
             <button
               onClick={() => {
                 setMenuOpen(false);
+                navigate("caregiver");
+              }}
+            >
+              Caregiver dashboard <Icon name="arrow" size={18} />
+            </button>
+            <button
+              onClick={() => {
+                setMenuOpen(false);
                 navigate("profile");
               }}
             >
@@ -870,70 +885,49 @@ function Today({
   );
 }
 
-function TrendChart() {
-  return (
-    <div
-      className="chart-wrap"
-      role="img"
-      aria-label="Weekly adherence trend from Monday to Sunday, between 72 and 100 percent"
-    >
-      <div className="y-labels">
-        <span>100</span>
-        <span>80</span>
-        <span>60</span>
-        <span>40</span>
-      </div>
-      <div className="chart-area">
-        <div className="chart-gridline grid-100" />
-        <div className="chart-gridline grid-80" />
-        <div className="chart-gridline grid-60" />
-        <div className="chart-gridline grid-40" />
-        <svg viewBox="0 0 700 220" preserveAspectRatio="none" aria-hidden="true">
-          <defs>
-            <linearGradient id="areaFill" x1="0" x2="0" y1="0" y2="1">
-              <stop offset="0%" stopColor="#165b6d" stopOpacity=".24" />
-              <stop offset="100%" stopColor="#165b6d" stopOpacity="0" />
-            </linearGradient>
-          </defs>
-          <path
-            d="M0 142 C55 138 70 86 116 92 S190 146 232 120 S314 56 350 63 S418 126 465 88 S540 39 583 45 S653 24 700 20 L700 220 L0 220Z"
-            fill="url(#areaFill)"
-          />
-          <path
-            d="M0 142 C55 138 70 86 116 92 S190 146 232 120 S314 56 350 63 S418 126 465 88 S540 39 583 45 S653 24 700 20"
-            fill="none"
-            stroke="#165b6d"
-            strokeWidth="4"
-            vectorEffect="non-scaling-stroke"
-          />
-          <circle
-            cx="465"
-            cy="88"
-            r="8"
-            fill="white"
-            stroke="#165b6d"
-            strokeWidth="4"
-            vectorEffect="non-scaling-stroke"
-          />
-        </svg>
-        <span className="chart-tooltip">Thu · 96%</span>
-        <div className="x-labels">
-          <span>Mon</span>
-          <span>Tue</span>
-          <span>Wed</span>
-          <span className="selected-day">Thu</span>
-          <span>Fri</span>
-          <span>Sat</span>
-          <span>Sun</span>
-        </div>
-      </div>
-    </div>
-  );
-}
+function Analytics({
+  session,
+  onSignOut,
+  navigate,
+}: {
+  session: AuthSession;
+  onSignOut: () => void;
+  navigate: (screen: Screen) => void;
+}) {
+  const [period, setPeriod] = useState<"Daily" | "Weekly">("Weekly");
+  const [analytics, setAnalytics] = useState<WeeklyAdherence | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
 
-function Analytics({ navigate }: { navigate: (screen: Screen) => void }) {
-  const [period, setPeriod] = useState("Weekly");
-  const [view, setView] = useState("Caregiver");
+  const loadAnalytics = async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const data = await getDoseAnalytics(session);
+      setAnalytics(data);
+    } catch (cause) {
+      if (cause instanceof ApiError && cause.status === 401) {
+        onSignOut();
+      } else {
+        setError("Could not load adherence analytics. Check your connection and try again.");
+      }
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    void loadAnalytics();
+  }, []);
+
+  const todayBucket = analytics?.days[analytics.days.length - 1];
+  const heroPct =
+    period === "Daily" ? (todayBucket?.percentage ?? 0) : (analytics?.percentage ?? 0);
+  const heroTaken = period === "Daily" ? (todayBucket?.taken ?? 0) : (analytics?.taken ?? 0);
+  const heroTotal = period === "Daily" ? (todayBucket?.total ?? 0) : (analytics?.total ?? 0);
+  const heroSkipped = period === "Daily" ? (todayBucket?.skipped ?? 0) : (analytics?.skipped ?? 0);
+  const heroMissed = period === "Daily" ? (todayBucket?.missed ?? 0) : (analytics?.missed ?? 0);
+
   return (
     <main className="app-shell analytics-shell">
       <div className="page-content">
@@ -946,48 +940,96 @@ function Analytics({ navigate }: { navigate: (screen: Screen) => void }) {
             <Icon name="back" />
           </button>
           <h1>Weekly Adherence</h1>
-          <span className="header-spacer" />
+          <button className="circle-button" onClick={loadAnalytics} aria-label="Refresh analytics">
+            <Icon name="refresh" size={18} />
+          </button>
         </header>
-        <section className="metric-card card">
-          <span className="metric-emoji">✳</span>
-          <strong>{period === "Daily" ? "100%" : period === "Monthly" ? "91%" : "94%"}</strong>
-          <span>Weekly adhere rate</span>
-          <div className="metric-foot">
-            <span className="trend-up">↗ 6%</span> compared to last week
+
+        {loading ? (
+          <div className="empty-card card">
+            <span className="spinner spinner-dark" />
+            <p>Calculating your adherence…</p>
           </div>
-        </section>
-        <section className="trend-card card">
-          <div className="section-heading">
-            <div>
-              <h2>Adherence trend</h2>
-              <p>Medicine taken on time</p>
-            </div>
-            <button className="chart-menu" aria-label="Chart options">
-              •••
+        ) : error ? (
+          <div className="empty-card card">
+            <p className="auth-error">{error}</p>
+            <button className="primary-action" onClick={loadAnalytics}>
+              <Icon name="refresh" size={18} /> Try Again
             </button>
           </div>
-          <TrendChart />
-        </section>
-        <section className="breakdown" aria-label="Dose breakdown">
-          <div className="breakdown-card card">
-            <span className="breakdown-dot teal" />
-            <strong>94%</strong>
-            <span>On time</span>
-          </div>
-          <div className="breakdown-card card">
-            <span className="breakdown-dot amber" />
-            <strong>4%</strong>
-            <span>Late</span>
-          </div>
-          <div className="breakdown-card card">
-            <span className="breakdown-dot coral" />
-            <strong>2%</strong>
-            <span>Missed</span>
-          </div>
-        </section>
+        ) : !analytics || analytics.total === 0 ? (
+          <section className="empty-card card">
+            <span className="empty-icon">
+              <Icon name="pill" size={32} />
+            </span>
+            <h2>No dose history yet</h2>
+            <p>
+              Add your medicines and start recording doses to see your 7-day adherence trend here.
+            </p>
+            <button className="primary-action" onClick={() => navigate("medicines")}>
+              <Icon name="plus" size={20} /> Add a Medicine
+            </button>
+          </section>
+        ) : (
+          <>
+            <section className="metric-card card">
+              <span className="metric-emoji">✳</span>
+              <strong>{heroPct}%</strong>
+              <span>{period === "Daily" ? "Today's adhere rate" : "7-day adhere rate"}</span>
+              <div className="metric-foot">
+                <span className="trend-up">
+                  {heroTaken} of {heroTotal}
+                </span>{" "}
+                scheduled doses taken
+              </div>
+            </section>
+            <section className="trend-card card">
+              <div className="section-heading">
+                <div>
+                  <h2>Adherence trend</h2>
+                  <p>Last 7 days in your timezone</p>
+                </div>
+              </div>
+              <div className="week-bars" aria-label="7-day daily adherence breakdown">
+                {analytics.days.map((day) => (
+                  <div key={day.date} className="week-bar-col">
+                    <span className="week-bar-pct">
+                      {day.total > 0 ? `${day.percentage}%` : "–"}
+                    </span>
+                    <div className="week-bar-track">
+                      <div
+                        className="week-bar-fill"
+                        style={{ height: `${day.total > 0 ? day.percentage : 0}%` }}
+                      />
+                    </div>
+                    <span className="week-bar-day">{formatShortDay(day.date)}</span>
+                  </div>
+                ))}
+              </div>
+            </section>
+            <section className="breakdown" aria-label="Dose breakdown">
+              <div className="breakdown-card card">
+                <span className="breakdown-dot teal" />
+                <strong>{heroTaken}</strong>
+                <span>Taken</span>
+              </div>
+              <div className="breakdown-card card">
+                <span className="breakdown-dot amber" />
+                <strong>{heroSkipped}</strong>
+                <span>Skipped</span>
+              </div>
+              <div className="breakdown-card card">
+                <span className="breakdown-dot coral" />
+                <strong>{heroMissed}</strong>
+                <span>Missed</span>
+              </div>
+            </section>
+          </>
+        )}
+
         <div className="switcher-group">
           <div className="switcher" role="group" aria-label="Time range">
-            {["Daily", "Weekly", "Monthly"].map((item) => (
+            {(["Daily", "Weekly"] as const).map((item) => (
               <button
                 key={item}
                 onClick={() => setPeriod(item)}
@@ -998,15 +1040,376 @@ function Analytics({ navigate }: { navigate: (screen: Screen) => void }) {
             ))}
           </div>
           <button
-            className={`caregiver-switch ${view === "Caregiver" ? "active" : ""}`}
-            onClick={() => setView(view === "Caregiver" ? "My view" : "Caregiver")}
+            className="caregiver-switch"
+            onClick={() => {
+              navigate("caregiver");
+            }}
           >
-            {view}
+            Caregiver
           </button>
         </div>
       </div>
       <SafetyNote />
       <Dock screen="analytics" navigate={navigate} />
+    </main>
+  );
+}
+
+function formatShortDay(dateStr: string): string {
+  try {
+    const d = new Date(`${dateStr}T00:00:00Z`);
+    return d.toLocaleDateString("en-US", { weekday: "short", timeZone: "UTC" });
+  } catch {
+    return dateStr.slice(5);
+  }
+}
+
+function CaregiverDashboard({
+  session,
+  onSignOut,
+  navigate,
+}: {
+  session: AuthSession;
+  onSignOut: () => void;
+  navigate: (screen: Screen) => void;
+}) {
+  const [patients, setPatients] = useState<CaregiverPatient[]>([]);
+  const [selectedPatientId, setSelectedPatientId] = useState<string | null>(null);
+  const [summary, setSummary] = useState<CaregiverPatientSummary | null>(null);
+  const [loadingPatients, setLoadingPatients] = useState(true);
+  const [loadingSummary, setLoadingSummary] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const loadPatients = async () => {
+    setLoadingPatients(true);
+    setError(null);
+    try {
+      const list = await getCaregiverPatients(session);
+      setPatients(list);
+      if (list.length > 0) {
+        setSelectedPatientId((prev) =>
+          prev && list.some((p) => p.id === prev) ? prev : list[0].id,
+        );
+      } else {
+        setSelectedPatientId(null);
+        setSummary(null);
+      }
+    } catch (cause) {
+      if (cause instanceof ApiError && cause.status === 401) {
+        onSignOut();
+      } else {
+        setError("Could not load linked patients. Check your connection and try again.");
+      }
+    } finally {
+      setLoadingPatients(false);
+    }
+  };
+
+  const loadSummary = async (patientId: string) => {
+    setLoadingSummary(true);
+    setError(null);
+    try {
+      const data = await getCaregiverPatientSummary(session, patientId);
+      setSummary(data);
+    } catch (cause) {
+      if (cause instanceof ApiError) {
+        if (cause.status === 401) {
+          onSignOut();
+        } else if (cause.status === 403) {
+          setError("You no longer have active caregiver access for this patient.");
+          setSummary(null);
+        } else {
+          setError("Could not load patient summary. Please try again.");
+        }
+      } else {
+        setError("Could not load patient summary. Please try again.");
+      }
+    } finally {
+      setLoadingSummary(false);
+    }
+  };
+
+  useEffect(() => {
+    void loadPatients();
+  }, []);
+
+  useEffect(() => {
+    if (selectedPatientId) {
+      void loadSummary(selectedPatientId);
+    }
+  }, [selectedPatientId]);
+
+  const doseBadge = (status: DoseEvent["status"]) => {
+    if (status === "taken") return { label: "Taken", cls: "success" };
+    if (status === "missed") return { label: "Missed", cls: "danger" };
+    if (status === "skipped") return { label: "Skipped", cls: "muted" };
+    return { label: "Pending", cls: "warning" };
+  };
+
+  return (
+    <main className="app-shell analytics-shell">
+      <div className="page-content">
+        <header className="analytics-header">
+          <button
+            className="back-button"
+            onClick={() => navigate("today")}
+            aria-label="Back to today"
+          >
+            <Icon name="back" />
+          </button>
+          <h1>Caregiver View</h1>
+          <button
+            className="circle-button"
+            onClick={() => (selectedPatientId ? loadSummary(selectedPatientId) : loadPatients())}
+            aria-label="Refresh caregiver summary"
+          >
+            <Icon name="refresh" size={18} />
+          </button>
+        </header>
+
+        {loadingPatients ? (
+          <div className="empty-card card">
+            <span className="spinner spinner-dark" />
+            <p>Loading your linked patients…</p>
+          </div>
+        ) : error && patients.length === 0 ? (
+          <div className="empty-card card">
+            <p className="auth-error">{error}</p>
+            <button className="primary-action" onClick={loadPatients}>
+              <Icon name="refresh" size={18} /> Try Again
+            </button>
+          </div>
+        ) : patients.length === 0 ? (
+          <section className="empty-card card">
+            <span className="empty-icon">
+              <Icon name="user" size={32} />
+            </span>
+            <h2>No linked patients yet</h2>
+            <p>
+              Ask a patient to share a caregiver invite link with you, or manage your caregiver
+              links in Profile.
+            </p>
+            <button className="primary-action" onClick={() => navigate("profile")}>
+              <Icon name="user" size={20} /> Go to Profile & Links
+            </button>
+          </section>
+        ) : (
+          <>
+            {patients.length > 1 && (
+              <div className="caregiver-selector" role="group" aria-label="Select patient">
+                {patients.map((p) => (
+                  <button
+                    key={p.id}
+                    type="button"
+                    className={`patient-chip ${selectedPatientId === p.id ? "active" : ""}`}
+                    onClick={() => setSelectedPatientId(p.id)}
+                  >
+                    {p.name || p.email || `Patient ${p.id.slice(0, 8)}`}
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {error && (
+              <div className="section-banner banner-warning card">
+                <span>{error}</span>
+                <button
+                  className="banner-btn"
+                  onClick={() =>
+                    selectedPatientId ? loadSummary(selectedPatientId) : loadPatients()
+                  }
+                >
+                  Retry
+                </button>
+              </div>
+            )}
+
+            {loadingSummary || !summary ? (
+              <div className="empty-card card">
+                <span className="spinner spinner-dark" />
+                <p>Loading patient adherence summary…</p>
+              </div>
+            ) : (
+              <>
+                <section className="profile-card card" style={{ padding: "16px 20px" }}>
+                  <div className="profile-user-row">
+                    <div className="profile-avatar">
+                      <Icon name="user" size={24} />
+                    </div>
+                    <div className="profile-info">
+                      <h2>{summary.patient.name || summary.patient.email || "Patient"}</h2>
+                      <p>
+                        Read-only summary • {summary.date} ({summary.patient.timezone})
+                      </p>
+                    </div>
+                    <span className="status-pill success">Active Link</span>
+                  </div>
+                </section>
+
+                {/* a) Open Alerts Card */}
+                {summary.openAlerts.length > 0 ? (
+                  <section className="alert-bento card" aria-label="Open missed-dose alerts">
+                    <div className="alert-bento-head">
+                      <h2>Open Alerts ({summary.openAlerts.length})</h2>
+                      <span className="status-pill danger">Attention</span>
+                    </div>
+                    {summary.openAlerts.map((alert) => (
+                      <div key={alert.id} className="alert-item">
+                        <div>
+                          <strong>{alert.medicineName}</strong>
+                          <span>
+                            3+ consecutive missed doses • Opened{" "}
+                            {new Date(alert.openedAt).toLocaleDateString()}
+                          </span>
+                        </div>
+                        <span className="status-pill danger">Open</span>
+                      </div>
+                    ))}
+                  </section>
+                ) : (
+                  <section className="alert-bento-calm card" aria-label="No open alerts">
+                    <Icon name="check" size={18} />
+                    <span>No open missed-dose alerts for this patient.</span>
+                  </section>
+                )}
+
+                {/* b) 7-Day Adherence Card */}
+                <section className="metric-card card" style={{ alignItems: "stretch" }}>
+                  <div
+                    style={{
+                      display: "flex",
+                      flexDirection: "column",
+                      alignItems: "center",
+                      textAlign: "center",
+                    }}
+                  >
+                    <span className="card-label">7-Day Adherence</span>
+                    <strong>{summary.weeklyAdherence.percentage}%</strong>
+                    <span className="muted" style={{ fontSize: 13 }}>
+                      {summary.weeklyAdherence.taken} of {summary.weeklyAdherence.total} doses taken
+                    </span>
+                  </div>
+
+                  <div className="breakdown" style={{ marginTop: 16 }}>
+                    <div className="breakdown-card card" style={{ minHeight: 82 }}>
+                      <span className="breakdown-dot teal" />
+                      <strong>{summary.weeklyAdherence.taken}</strong>
+                      <span>Taken</span>
+                    </div>
+                    <div className="breakdown-card card" style={{ minHeight: 82 }}>
+                      <span className="breakdown-dot amber" />
+                      <strong>{summary.weeklyAdherence.skipped}</strong>
+                      <span>Skipped</span>
+                    </div>
+                    <div className="breakdown-card card" style={{ minHeight: 82 }}>
+                      <span className="breakdown-dot coral" />
+                      <strong>{summary.weeklyAdherence.missed}</strong>
+                      <span>Missed</span>
+                    </div>
+                  </div>
+
+                  <div className="week-bars" aria-label="7-day daily adherence breakdown">
+                    {summary.weeklyAdherence.days.map((day) => (
+                      <div key={day.date} className="week-bar-col">
+                        <span className="week-bar-pct">
+                          {day.total > 0 ? `${day.percentage}%` : "–"}
+                        </span>
+                        <div className="week-bar-track">
+                          <div
+                            className="week-bar-fill"
+                            style={{ height: `${day.total > 0 ? day.percentage : 0}%` }}
+                          />
+                        </div>
+                        <span className="week-bar-day">{formatShortDay(day.date)}</span>
+                      </div>
+                    ))}
+                  </div>
+                </section>
+
+                {/* c) Today's Dose Schedule Card */}
+                <section className="profile-card card">
+                  <div className="section-heading">
+                    <h2>Today’s Dose Schedule</h2>
+                    <span className="card-label">{summary.todayDoses.length} doses</span>
+                  </div>
+                  {summary.todayDoses.length === 0 ? (
+                    <p className="field-hint" style={{ margin: 0 }}>
+                      No doses scheduled for today.
+                    </p>
+                  ) : (
+                    <div>
+                      {summary.todayDoses.map((dose) => {
+                        const badge = doseBadge(dose.status);
+                        return (
+                          <div key={dose.id} className="schedule-row">
+                            <span className="schedule-time">
+                              {formatDoseTime(dose.scheduledAt)}
+                            </span>
+                            <span className="schedule-line" />
+                            <span className="schedule-name">
+                              {dose.medicineName}{" "}
+                              {dose.dosage && (
+                                <small style={{ color: "var(--muted)", fontWeight: 500 }}>
+                                  ({dose.dosage})
+                                </small>
+                              )}
+                            </span>
+                            <span className={`status-pill ${badge.cls}`}>{badge.label}</span>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </section>
+
+                {/* d) Active Medicines & Schedules Summary Card */}
+                <section className="profile-card card">
+                  <div className="section-heading">
+                    <h2>Active Medicines</h2>
+                    <span className="card-label">{summary.activeMedicines.length} total</span>
+                  </div>
+                  {summary.activeMedicines.length === 0 ? (
+                    <p className="field-hint" style={{ margin: 0 }}>
+                      No active medicines on this patient&apos;s schedule.
+                    </p>
+                  ) : (
+                    <div>
+                      {summary.activeMedicines.map((med) => (
+                        <div key={med.id} className="caregiver-med-row">
+                          <div className="caregiver-med-head">
+                            <strong>{med.name}</strong>
+                            {med.dosage && <span className="dosage-tag">{med.dosage}</span>}
+                          </div>
+                          {med.notes && (
+                            <p className="medicine-notes" style={{ padding: "8px 12px" }}>
+                              {med.notes}
+                            </p>
+                          )}
+                          {med.schedules && med.schedules.length > 0 ? (
+                            <div className="time-pill-row">
+                              {med.schedules.flatMap((sched) =>
+                                sched.timesLocal.map((t) => (
+                                  <span key={`${sched.id}-${t}`} className="dose-time-pill">
+                                    <Icon name="clock" size={14} /> {formatTime(t)}
+                                  </span>
+                                )),
+                              )}
+                            </div>
+                          ) : (
+                            <span className="field-hint">No dose times set</span>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </section>
+              </>
+            )}
+          </>
+        )}
+      </div>
+      <SafetyNote />
+      <Dock screen="caregiver" navigate={navigate} />
     </main>
   );
 }
@@ -1967,7 +2370,20 @@ function App() {
       />
     );
   }
-  if (screen === "analytics") return <Analytics navigate={setScreen} />;
+  if (screen === "analytics" && session && profile) {
+    return (
+      <Analytics
+        session={session}
+        onSignOut={() => {
+          clearSession();
+          setSession(null);
+          setProfile(null);
+          setScreen("auth");
+        }}
+        navigate={setScreen}
+      />
+    );
+  }
   if (screen === "today") {
     if (!session || !profile) {
       return (
@@ -2011,6 +2427,20 @@ function App() {
         session={session}
         profile={profile}
         onProfileUpdated={setProfile}
+        onSignOut={() => {
+          clearSession();
+          setSession(null);
+          setProfile(null);
+          setScreen("auth");
+        }}
+        navigate={setScreen}
+      />
+    );
+  }
+  if (screen === "caregiver" && session && profile) {
+    return (
+      <CaregiverDashboard
+        session={session}
         onSignOut={() => {
           clearSession();
           setSession(null);

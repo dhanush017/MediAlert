@@ -8,6 +8,7 @@ export interface Config {
   qstashEndpointUrl: string;
   qstashCurrentSigningKey: string;
   qstashNextSigningKey: string;
+  corsOrigin?: string;
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
@@ -62,5 +63,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     qstashEndpointUrl,
     qstashCurrentSigningKey,
     qstashNextSigningKey,
+    corsOrigin: env.CORS_ORIGIN?.trim() ?? "",
   };
 }

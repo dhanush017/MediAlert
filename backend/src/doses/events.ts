@@ -116,3 +116,85 @@ export async function ensureDoseEventsForAll(db: Db, now: Date): Promise<number>
   }
   return created;
 }
+
+export interface WeeklyAdherenceSummary {
+  percentage: number;
+  total: number;
+  taken: number;
+  skipped: number;
+  missed: number;
+  pending: number;
+  days: {
+    date: string;
+    total: number;
+    taken: number;
+    skipped: number;
+    missed: number;
+    pending: number;
+    percentage: number;
+  }[];
+}
+
+/** Aggregates a 7-day dose_events query result (ending on todayDate) into daily and overall adherence. */
+export function buildWeeklyAdherence(
+  todayDate: string,
+  rows: { local_date: string; status: string }[],
+): WeeklyAdherenceSummary {
+  const dayMap = new Map<
+    string,
+    {
+      date: string;
+      total: number;
+      taken: number;
+      skipped: number;
+      missed: number;
+      pending: number;
+    }
+  >();
+
+  const baseDate = new Date(`${todayDate}T00:00:00Z`);
+  for (let offset = 6; offset >= 0; offset -= 1) {
+    const d = new Date(baseDate.getTime() - offset * 24 * 60 * 60 * 1000);
+    const key = d.toISOString().slice(0, 10);
+    dayMap.set(key, { date: key, total: 0, taken: 0, skipped: 0, missed: 0, pending: 0 });
+  }
+
+  let total = 0;
+  let taken = 0;
+  let skipped = 0;
+  let missed = 0;
+  let pending = 0;
+
+  for (const row of rows) {
+    const entry = dayMap.get(row.local_date);
+    total += 1;
+    if (entry) entry.total += 1;
+
+    if (row.status === "taken") {
+      taken += 1;
+      if (entry) entry.taken += 1;
+    } else if (row.status === "skipped") {
+      skipped += 1;
+      if (entry) entry.skipped += 1;
+    } else if (row.status === "missed") {
+      missed += 1;
+      if (entry) entry.missed += 1;
+    } else {
+      pending += 1;
+      if (entry) entry.pending += 1;
+    }
+  }
+
+  return {
+    percentage: total > 0 ? Math.round((taken / total) * 100) : 0,
+    total,
+    taken,
+    skipped,
+    missed,
+    pending,
+    days: Array.from(dayMap.values()).map((day) => ({
+      ...day,
+      percentage: day.total > 0 ? Math.round((day.taken / day.total) * 100) : 0,
+    })),
+  };
+}

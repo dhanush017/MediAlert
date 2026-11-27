@@ -10,12 +10,41 @@ import { registerReminderRoutes } from "./doses/reminders.js";
 
 export const APP_VERSION = "0.1.0";
 
+function isAllowedCorsOrigin(origin: string, configured: string): boolean {
+  if (configured) {
+    const allowed = configured
+      .split(",")
+      .map((item) => item.trim())
+      .filter(Boolean);
+    return allowed.includes("*") || allowed.includes(origin);
+  }
+  return (
+    origin === "http://localhost:5173" ||
+    origin === "http://127.0.0.1:5173" ||
+    /^https:\/\/[a-z0-9-]+\.onrender\.com$/i.test(origin)
+  );
+}
+
 /**
  * Builds the Fastify app with all routes. Nothing connects to the database until a route runs,
  * so /health works without a database.
  */
 export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   const app = Fastify({ logger: false });
+
+  app.addHook("onRequest", async (request, reply) => {
+    const origin = request.headers.origin;
+    if (!origin) return;
+    if (isAllowedCorsOrigin(origin, deps.config.corsOrigin ?? "")) {
+      reply.header("Access-Control-Allow-Origin", origin);
+      reply.header("Vary", "Origin");
+      reply.header("Access-Control-Allow-Methods", "GET, POST, PATCH, DELETE, OPTIONS");
+      reply.header("Access-Control-Allow-Headers", "Content-Type, Authorization");
+    }
+    if (request.method === "OPTIONS") {
+      return reply.code(204).send();
+    }
+  });
 
   // QStash signs the original request bytes. Preserve them while keeping Fastify's normal JSON
   // parsing behavior for the Telegram webhook and other JSON routes.

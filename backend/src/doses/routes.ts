@@ -4,7 +4,7 @@ import { authenticate } from "../auth/middleware.js";
 import { writeAudit } from "../audit.js";
 import { withTransaction } from "../db.js";
 import { hasCurrentConsent } from "../telegram/handler.js";
-import { ensureDoseEventsForPatient } from "./events.js";
+import { buildWeeklyAdherence, ensureDoseEventsForPatient, localDateAt } from "./events.js";
 
 interface DoseRow {
   id: string;
@@ -134,4 +134,39 @@ export async function registerDoseRoutes(app: FastifyInstance, deps: AppDeps): P
       return reply.send({ id: request.params.id, status: outcome.status });
     },
   );
+
+  app.get("/doses/analytics", auth, async (request, reply) => {
+    const patientId = request.userId!;
+    const userResult = await deps.pool.query<{ timezone: string }>(
+      `SELECT timezone FROM users WHERE id = $1 AND deleted_at IS NULL`,
+      [patientId],
+    );
+    const user = userResult.rows[0];
+    if (!user) return reply.code(404).send({ error: "not_found" });
+
+    const now = deps.clock.now();
+    let timeZone = user.timezone;
+    let todayDate: string;
+    try {
+      todayDate = localDateAt(timeZone, now);
+    } catch {
+      timeZone = "UTC";
+      todayDate = localDateAt(timeZone, now);
+    }
+
+    const rowsRes = await deps.pool.query<{ local_date: string; status: string }>(
+      `SELECT ((d.scheduled_time AT TIME ZONE $2::text)::date)::text AS local_date,
+              d.status
+         FROM dose_events d
+         JOIN schedules s ON s.id = d.schedule_id
+         JOIN medicines m ON m.id = s.medicine_id
+        WHERE m.patient_id = $1
+          AND m.deleted_at IS NULL
+          AND (d.scheduled_time AT TIME ZONE $2::text)::date BETWEEN ($3::date - 6) AND $3::date
+        ORDER BY d.scheduled_time`,
+      [patientId, timeZone, todayDate],
+    );
+
+    return reply.send(buildWeeklyAdherence(todayDate, rowsRes.rows));
+  });
 }
