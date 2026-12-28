@@ -3,12 +3,17 @@ import { withTransaction, type Db } from "../db.js";
 import type { AppDeps } from "../types.js";
 import { CONSENT_TYPE, CONSENT_VERSION } from "../telegram/consent.js";
 
-const MISSED_AFTER_MS = 60 * 60 * 1000;
+export const MISSED_AFTER_MS = 60 * 60 * 1000;
 const MISSED_STREAK_THRESHOLD = 3;
 const MISSED_BATCH_SIZE = 500;
 
 interface IdRow {
   id: string;
+}
+
+interface DoseStatus {
+  status: string;
+  was_reminded: boolean;
 }
 
 interface AlertRow {
@@ -57,36 +62,41 @@ async function markOverdueDoses(deps: AppDeps, now: Date): Promise<number> {
   return marked;
 }
 
-async function latestDoseStatuses(db: Db, medicineId: string, now: Date): Promise<string[]> {
-  const result = await db.query<{ status: string }>(
-    "SELECT d.status FROM dose_events d " +
+async function latestDoseStatuses(db: Db, medicineId: string, now: Date): Promise<DoseStatus[]> {
+  const result = await db.query<DoseStatus>(
+    "SELECT d.status, d.reminded_at IS NOT NULL AS was_reminded FROM dose_events d " +
       "JOIN schedules s ON s.id = d.schedule_id " +
       "JOIN medicines m ON m.id = s.medicine_id " +
       "JOIN users p ON p.id = m.patient_id " +
       "WHERE m.id = $1 AND d.scheduled_time <= $2 AND m.deleted_at IS NULL AND p.deleted_at IS NULL " +
+      "AND s.frequency = 'daily' " +
+      "AND d.status <> 'cancelled' " +
       "AND EXISTS (SELECT 1 FROM consents c WHERE c.user_id = p.id AND c.consent_type = $3 AND c.version = $4) " +
       "ORDER BY d.scheduled_time DESC, d.id DESC LIMIT $5",
     [medicineId, now, CONSENT_TYPE, CONSENT_VERSION, MISSED_STREAK_THRESHOLD],
   );
-  return result.rows.map((row) => row.status);
+  return result.rows;
 }
 
-function hasMissedStreak(statuses: string[]): boolean {
+function hasMissedStreak(statuses: DoseStatus[]): boolean {
   return (
-    statuses.length === MISSED_STREAK_THRESHOLD && statuses.every((status) => status === "missed")
+    statuses.length === MISSED_STREAK_THRESHOLD &&
+    statuses.every((dose) => dose.status === "missed" && dose.was_reminded)
   );
 }
 
 async function openMissedStreakAlerts(deps: AppDeps, now: Date): Promise<number> {
   const candidates = await deps.pool.query<IdRow>(
     "WITH ranked AS (" +
-      "SELECT s.medicine_id, d.status, row_number() OVER (PARTITION BY s.medicine_id ORDER BY d.scheduled_time DESC, d.id DESC) AS dose_rank " +
+      "SELECT s.medicine_id, d.status, d.reminded_at, row_number() OVER (PARTITION BY s.medicine_id ORDER BY d.scheduled_time DESC, d.id DESC) AS dose_rank " +
       "FROM dose_events d JOIN schedules s ON s.id = d.schedule_id " +
       "JOIN medicines m ON m.id = s.medicine_id JOIN users p ON p.id = m.patient_id " +
-      "WHERE d.scheduled_time <= $1 AND m.deleted_at IS NULL AND p.deleted_at IS NULL " +
+      "WHERE d.scheduled_time <= $1 AND s.frequency = 'daily' AND m.deleted_at IS NULL AND p.deleted_at IS NULL " +
+      "AND d.status <> 'cancelled' " +
       "AND EXISTS (SELECT 1 FROM consents c WHERE c.user_id = p.id AND c.consent_type = $2 AND c.version = $3)" +
       ") SELECT medicine_id AS id FROM ranked WHERE dose_rank <= $4 " +
-      "GROUP BY medicine_id HAVING count(*) = $4 AND bool_and(status = 'missed')",
+      "GROUP BY medicine_id HAVING count(*) = $4 " +
+      "AND bool_and(status = 'missed' AND reminded_at IS NOT NULL)",
     [now, CONSENT_TYPE, CONSENT_VERSION, MISSED_STREAK_THRESHOLD],
   );
 
@@ -231,10 +241,22 @@ export async function processMissedDoseAlerts(
   alertsOpened: number;
   alertsClosed: number;
   alertsNotified: number;
+  overdueDosesRemaining: number;
 }> {
   const dosesMarkedMissed = await markOverdueDoses(deps, now);
   const alertsClosed = await closeResolvedAlerts(deps, now);
   const alertsOpened = await openMissedStreakAlerts(deps, now);
   const alertsNotified = await sendPendingAlerts(deps, now);
-  return { dosesMarkedMissed, alertsOpened, alertsClosed, alertsNotified };
+  const overdue = await deps.pool.query<{ count: string }>(
+    "SELECT count(*)::text AS count FROM dose_events " +
+      "WHERE status IN ('scheduled', 'reminded') AND scheduled_time <= $1",
+    [new Date(now.getTime() - MISSED_AFTER_MS)],
+  );
+  return {
+    dosesMarkedMissed,
+    alertsOpened,
+    alertsClosed,
+    alertsNotified,
+    overdueDosesRemaining: Number(overdue.rows[0]?.count ?? 0),
+  };
 }

@@ -1,5 +1,5 @@
 import type { Db } from "../db.js";
-import { generateDoseTimes } from "../medicines/schedule.js";
+import { generateDoseTimes, shiftLocalDate } from "../medicines/schedule.js";
 
 interface ScheduleRow {
   id: string;
@@ -30,28 +30,7 @@ async function insertScheduleEvents(
   timeZone: string,
   date: string,
 ): Promise<number> {
-  const doses = generateDoseTimes(
-    {
-      timesLocal: schedule.times_local,
-      startsOn: schedule.starts_on,
-      endsOn: schedule.ends_on,
-    },
-    timeZone,
-    date,
-    date,
-  );
-
-  let created = 0;
-  for (const dose of doses) {
-    const inserted = await db.query(
-      `INSERT INTO dose_events (schedule_id, scheduled_time)
-       VALUES ($1, $2)
-       ON CONFLICT (schedule_id, scheduled_time) DO NOTHING`,
-      [schedule.id, dose.scheduledAt],
-    );
-    created += inserted.rowCount ?? 0;
-  }
-  return created;
+  return insertScheduleEventsBetween(db, schedule, timeZone, date, date);
 }
 
 export async function ensureDoseEventsForPatient(
@@ -77,8 +56,9 @@ export async function ensureDoseEventsForPatient(
     `SELECT s.id, s.times_local, s.starts_on::text AS starts_on, s.ends_on::text AS ends_on
        FROM schedules s
        JOIN medicines m ON m.id = s.medicine_id
-      WHERE m.patient_id = $1 AND m.deleted_at IS NULL
-        AND s.starts_on <= $2::date AND (s.ends_on IS NULL OR s.ends_on >= $2::date)`,
+      WHERE m.patient_id = $1 AND m.deleted_at IS NULL AND s.frequency = 'daily'
+        AND s.starts_on <= $2::date AND (s.ends_on IS NULL OR s.ends_on >= $2::date)
+      FOR SHARE OF s, m`,
     [patientId, date],
   );
   for (const schedule of schedules.rows) {
@@ -88,31 +68,71 @@ export async function ensureDoseEventsForPatient(
   return { date, timeZone };
 }
 
-/** Ensures today's events exist for every active patient's current schedules. */
-export async function ensureDoseEventsForAll(db: Db, now: Date): Promise<number> {
+/** Ensures the current and preceding six local dates have events for active daily schedules. */
+export async function ensureDoseEventsForAll(
+  db: Db,
+  now: Date,
+): Promise<{ created: number; patientsSkippedInvalidTimezone: number }> {
   const schedules = await db.query<ScheduleForPatient>(
     `SELECT u.id AS patient_id, u.timezone, s.id, s.times_local,
             s.starts_on::text AS starts_on, s.ends_on::text AS ends_on
        FROM users u
        JOIN medicines m ON m.patient_id = u.id
        JOIN schedules s ON s.medicine_id = m.id
-      WHERE u.deleted_at IS NULL AND m.deleted_at IS NULL`,
+      WHERE u.deleted_at IS NULL AND m.deleted_at IS NULL AND s.frequency = 'daily'
+      FOR SHARE OF s, m`,
   );
 
   let created = 0;
-  const dates = new Map<string, string>();
+  const dates = new Map<string, string | null>();
+  let patientsSkippedInvalidTimezone = 0;
   for (const schedule of schedules.rows) {
     let date = dates.get(schedule.patient_id);
-    if (!date) {
+    if (!dates.has(schedule.patient_id)) {
       try {
         date = localDateAt(schedule.timezone, now);
       } catch {
+        dates.set(schedule.patient_id, null);
+        patientsSkippedInvalidTimezone += 1;
         continue;
       }
       dates.set(schedule.patient_id, date);
     }
-    if (schedule.starts_on > date || (schedule.ends_on && schedule.ends_on < date)) continue;
-    created += await insertScheduleEvents(db, schedule, schedule.timezone, date);
+    if (!date) continue;
+    const firstDate = shiftLocalDate(date, -6);
+    created += await insertScheduleEventsBetween(db, schedule, schedule.timezone, firstDate, date);
+  }
+  return { created, patientsSkippedInvalidTimezone };
+}
+
+async function insertScheduleEventsBetween(
+  db: Db,
+  schedule: ScheduleRow,
+  timeZone: string,
+  fromDate: string,
+  toDate: string,
+): Promise<number> {
+  const doses = generateDoseTimes(
+    {
+      timesLocal: schedule.times_local,
+      startsOn: schedule.starts_on,
+      endsOn: schedule.ends_on,
+    },
+    timeZone,
+    fromDate,
+    toDate,
+  );
+  let created = 0;
+  for (const dose of doses) {
+    const inserted = await db.query(
+      `INSERT INTO dose_events (schedule_id, scheduled_time)
+       VALUES ($1, $2)
+       ON CONFLICT (schedule_id, scheduled_time) DO UPDATE
+         SET status = 'scheduled', reminded_at = NULL, resolved_at = NULL
+         WHERE dose_events.status = 'cancelled'`,
+      [schedule.id, dose.scheduledAt],
+    );
+    created += inserted.rowCount ?? 0;
   }
   return created;
 }

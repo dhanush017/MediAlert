@@ -214,7 +214,7 @@ async function refresh(session: AuthSession): Promise<AuthSession> {
 export async function requestWithAuth<T>(
   session: AuthSession,
   path: string,
-  options: { method?: "GET" | "POST" | "PATCH" | "DELETE"; body?: unknown } = {},
+  options: { method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE"; body?: unknown } = {},
 ): Promise<T> {
   const method = options.method ?? (options.body ? "POST" : "GET");
   const doFetch = async (token: string) => {
@@ -266,6 +266,10 @@ export async function createMedicine(
   return requestWithAuth<Medicine>(session, "/medicines", { body: data });
 }
 
+export async function deleteMedicine(session: AuthSession, medicineId: string): Promise<void> {
+  return requestWithAuth<void>(session, `/medicines/${medicineId}`, { method: "DELETE" });
+}
+
 export async function getSchedules(
   session: AuthSession,
   medicineId: string,
@@ -285,6 +289,19 @@ export async function createSchedule(
   return requestWithAuth<MedicineSchedule>(session, `/medicines/${medicineId}/schedules`, {
     body: data,
   });
+}
+
+export async function updateSchedule(
+  session: AuthSession,
+  medicineId: string,
+  scheduleId: string,
+  data: { timesLocal: string[]; frequency: "daily"; startsOn: string; endsOn?: string },
+): Promise<MedicineSchedule> {
+  return requestWithAuth<MedicineSchedule>(
+    session,
+    `/medicines/${medicineId}/schedules/${scheduleId}`,
+    { method: "PUT", body: data },
+  );
 }
 
 export async function getCaregiverLinks(session: AuthSession): Promise<CaregiverLink[]> {

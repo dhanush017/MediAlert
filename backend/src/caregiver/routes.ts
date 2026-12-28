@@ -226,6 +226,8 @@ export async function registerCaregiverRoutes(app: FastifyInstance, deps: AppDep
                JOIN medicines m ON m.id = s.medicine_id
               WHERE m.patient_id = $1
                 AND m.deleted_at IS NULL
+                AND s.frequency = 'daily'
+                AND d.status <> 'cancelled'
                 AND (d.scheduled_time AT TIME ZONE $2::text)::date = $3::date
               ORDER BY d.scheduled_time, m.name`,
             [patientId, timeZone, todayDate],
@@ -241,6 +243,8 @@ export async function registerCaregiverRoutes(app: FastifyInstance, deps: AppDep
                JOIN medicines m ON m.id = s.medicine_id
               WHERE m.patient_id = $1
                 AND m.deleted_at IS NULL
+                AND s.frequency = 'daily'
+                AND d.status <> 'cancelled'
                 AND (d.scheduled_time AT TIME ZONE $2::text)::date BETWEEN ($3::date - 6) AND $3::date
               ORDER BY d.scheduled_time`,
             [patientId, timeZone, todayDate],

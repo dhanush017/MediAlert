@@ -5,6 +5,7 @@ export interface Config {
   telegramWebhookSecret: string;
   telegramBotUsername: string;
   loginRateLimitPerMinute: number;
+  prescriptionScanRateLimitPerMinute: number;
   qstashEndpointUrl: string;
   qstashCurrentSigningKey: string;
   qstashNextSigningKey: string;
@@ -24,6 +25,15 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const qstashEndpointUrl = env.QSTASH_ENDPOINT_URL?.trim() ?? "";
   const qstashCurrentSigningKey = env.QSTASH_CURRENT_SIGNING_KEY?.trim() ?? "";
   const qstashNextSigningKey = env.QSTASH_NEXT_SIGNING_KEY?.trim() ?? "";
+  const prescriptionScanRateLimitPerMinute = Number(
+    env.PRESCRIPTION_SCAN_RATE_LIMIT_PER_MINUTE ?? 5,
+  );
+  if (
+    !Number.isSafeInteger(prescriptionScanRateLimitPerMinute) ||
+    prescriptionScanRateLimitPerMinute < 1
+  ) {
+    throw new Error("PRESCRIPTION_SCAN_RATE_LIMIT_PER_MINUTE must be a positive integer");
+  }
   const hasQStashSetting = Boolean(
     qstashEndpointUrl || qstashCurrentSigningKey || qstashNextSigningKey,
   );
@@ -60,6 +70,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     telegramWebhookSecret: env.TELEGRAM_WEBHOOK_SECRET ?? "",
     telegramBotUsername: env.TELEGRAM_BOT_USERNAME ?? "MediAlert00BOT",
     loginRateLimitPerMinute: Number(env.LOGIN_RATE_LIMIT_PER_MINUTE ?? 10),
+    prescriptionScanRateLimitPerMinute,
     qstashEndpointUrl,
     qstashCurrentSigningKey,
     qstashNextSigningKey,

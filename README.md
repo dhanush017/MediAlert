@@ -39,7 +39,7 @@ Backend: Node.js, TypeScript, PostgreSQL (Neon or Supabase free tier).
 Frontend: React, Vite.
 Channel: Telegram Bot API (free, no DLT registration needed). SMS and phone OTP are not part of the current delivery or account-linking flow.
 Scheduling: Upstash QStash calls `POST /api/process-reminders` every 5 minutes.
-Prescription reading: local open-source vision model via Ollama in production; a free vision API only for development with synthetic prescriptions.
+Prescription scanning is experimental and unavailable: `POST /prescriptions/scan` fails closed with `scan_not_configured` until a scan service integration is implemented. Requests are rate-limited (5/minute by default; see `PRESCRIPTION_SCAN_RATE_LIMIT_PER_MINUTE`). Extracted prescription text has not been accuracy-validated; add medicines manually and verify instructions with a doctor or pharmacist.
 
 ## Getting started
 
@@ -65,12 +65,18 @@ The root render.yaml defines a free Render web service for the backend. Create a
 
 ## Environment
 
-Secrets live in environment variables only. See `backend/.env.example` for the full list. For scheduled reminders, set `QSTASH_ENDPOINT_URL` to the deployed HTTPS URL ending in `/api/process-reminders`, and set both QStash signing keys from the QStash console. The endpoint verifies the signature against the configured URL and exact request body before generating the day's dose events and sending due reminders. Never log message text, medicine names, or chat IDs.
+Secrets live in environment variables only. See `backend/.env.example` for the full list. Registration, login, and refresh requests are rate-limited by `LOGIN_RATE_LIMIT_PER_MINUTE`; prescription scan attempts are separately limited. For scheduled reminders, set `QSTASH_ENDPOINT_URL` to the deployed HTTPS URL ending in `/api/process-reminders`, and set both QStash signing keys from the QStash console. The endpoint verifies the signature against the configured URL and exact request body before generating missing dose events from the preceding six local calendar days plus today; gaps older than that window are intentionally not backfilled. It then processes overdue events and reminders. Events more than one hour overdue are marked missed and are never sent as late reminders, even when backlog remains; only newer due events can receive a reminder. Scheduler responses include created-event, invalid-timezone-skip, missed-dose, and remaining-overdue counts. A scheduler advisory lock prevents overlapping runs from processing concurrently. Check `/health/scheduler` for the latest heartbeat; it reports not-configured, running, stale, or degraded scheduler state without exposing signing keys.
+
+Reminder and caregiver-alert provider sends happen before their database status commits. A process crash after a provider accepts a message but before the commit can cause a retry and duplicate delivery; exactly-once external delivery is not guaranteed. Caregiver alerts currently open after exactly three consecutive scheduled dose events are marked missed. This count is not a clinical risk score and is not configurable per medicine.
+
+Schedules repeat daily only; weekday, weekly, as-needed, and other recurrence rules are unsupported. The medicine form requires confirmation that the prescription is daily. Existing unsupported schedule rows remain visible as unsupported, their unresolved events are cancelled by migration, and resolved dose history is preserved. Editing a schedule cancels its unresolved dose events before the revised schedule is processed. Deleting a medicine soft-deletes it, cancels unresolved events, closes its open alerts, and preserves taken, skipped, and missed history. Cancelled events are excluded from reminders, adherence summaries, and caregiver alerts.
 
 Telegram reminders include **Taken** and **Skipped** buttons. Tapping either records the dose on the linked patient's account and appends an audit entry.
 
-The same scheduler marks unresolved doses as missed after a one-hour grace period. Three consecutive missed doses for a medicine open one caregiver alert; active, linked caregivers with current Telegram consent receive a notification. Alerts close once the latest three dose events no longer form a missed streak. Apply all SQL migrations before deploying this flow.
+The same scheduler marks unresolved doses as missed after a one-hour grace period. Three consecutive scheduled dose events that had a reminder sent and were later marked missed open one caregiver alert; never-sent doses do not count toward this alert. Active, linked caregivers with current Telegram consent receive a notification. Alerts close once the latest three dose events no longer form a qualifying streak. Apply all SQL migrations before deploying this flow.
+
+The scheduler heartbeat is reported by the API itself and cannot detect that the API process has stopped. The Render `/health` check only monitors the web service. No external scheduler-outage monitor is configured in this repository; use a separate uptime monitor to poll `/health/scheduler`, or configure alerting in the external scheduler for failed deliveries.
 
 ## Privacy
 
-Telegram delivers messages, and bot chats are not end-to-end encrypted. The consent step in the bot says so. Account deletion and data export are planned for Day 6.
+Telegram delivers messages, and bot chats are not end-to-end encrypted. The consent step in the bot says so. Account deletion and data export are not currently available. Audit rows are append-only and retain internal actor/target UUIDs, action/table identifiers, timestamps, and allowlisted non-sensitive state metadata; they are not erased by operational-data cleanup. New application writes reject medicine names, dosage, notes, email addresses, chat IDs, and other unapproved state fields. Older audit rows may retain registration email-domain metadata written before this restriction. Password reset and email verification are also unavailable because no email-delivery service is configured; Telegram reminders are not a substitute for account recovery.
