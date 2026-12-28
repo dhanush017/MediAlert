@@ -283,6 +283,7 @@ async function handleDoseTap(
          JOIN medicines m ON m.id = s.medicine_id
          JOIN users u ON u.id = m.patient_id
         WHERE d.id = $1 AND u.id = $2 AND u.telegram_chat_id = $3
+          AND s.frequency = 'daily'
           AND u.deleted_at IS NULL AND m.deleted_at IS NULL
         FOR UPDATE OF d`,
       [doseId, userId, chatId],

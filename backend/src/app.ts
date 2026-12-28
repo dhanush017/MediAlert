@@ -7,6 +7,7 @@ import { registerCaregiverRoutes } from "./caregiver/routes.js";
 import { registerMedicineRoutes } from "./medicines/routes.js";
 import { registerDoseRoutes } from "./doses/routes.js";
 import { registerReminderRoutes } from "./doses/reminders.js";
+import { registerPrescriptionRoutes } from "./prescriptions/routes.js";
 
 export const APP_VERSION = "0.1.0";
 
@@ -38,7 +39,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     if (isAllowedCorsOrigin(origin, deps.config.corsOrigin ?? "")) {
       reply.header("Access-Control-Allow-Origin", origin);
       reply.header("Vary", "Origin");
-      reply.header("Access-Control-Allow-Methods", "GET, POST, PATCH, DELETE, OPTIONS");
+      reply.header("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS");
       reply.header("Access-Control-Allow-Headers", "Content-Type, Authorization");
     }
     if (request.method === "OPTIONS") {
@@ -73,6 +74,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   await registerMedicineRoutes(app, deps);
   await registerDoseRoutes(app, deps);
   await registerReminderRoutes(app, deps);
+  await registerPrescriptionRoutes(app, deps);
 
   return app;
 }

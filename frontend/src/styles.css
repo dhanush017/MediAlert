@@ -1426,6 +1426,12 @@ button:focus-visible {
   justify-content: space-between;
   gap: 12px;
 }
+.medicine-card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: flex-end;
+}
 .medicine-title-group {
   display: flex;
   align-items: center;

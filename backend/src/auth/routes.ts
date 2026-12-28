@@ -108,7 +108,6 @@ export async function registerAuthRoutes(app: FastifyInstance, deps: AppDeps): P
           action: "user_registered",
           targetTable: "users",
           targetId: id,
-          newState: { email_domain: email.split("@")[1] },
           source: "web",
         });
         return id;
@@ -138,7 +137,7 @@ export async function registerAuthRoutes(app: FastifyInstance, deps: AppDeps): P
 
   app.post<{ Body: { refreshToken: string } }>(
     "/auth/refresh",
-    { schema: { body: refreshSchema } },
+    { schema: { body: refreshSchema }, config: loginRateLimit },
     async (request, reply) => {
       const now = deps.clock.now();
       const hash = hashToken(request.body.refreshToken);

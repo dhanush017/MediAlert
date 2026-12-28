@@ -15,6 +15,7 @@ import {
   createCaregiverInvite,
   createMedicine,
   createSchedule,
+  deleteMedicine,
   createTelegramLinkCode,
   getCaregiverLinks,
   getCaregiverPatients,
@@ -30,6 +31,7 @@ import {
   resolveDose,
   revokeCaregiverLink,
   signIn,
+  updateSchedule,
   type AccountProfile,
   type AuthSession,
   type CaregiverLink,
@@ -1258,13 +1260,16 @@ function CaregiverDashboard({
                         <div>
                           <strong>{alert.medicineName}</strong>
                           <span>
-                            3+ consecutive missed doses • Opened{" "}
+                            Three consecutive scheduled dose events marked missed • Opened{" "}
                             {new Date(alert.openedAt).toLocaleDateString()}
                           </span>
                         </div>
                         <span className="status-pill danger">Open</span>
                       </div>
                     ))}
+                    <p className="field-hint">
+                      This is a count of missed scheduled events, not a medical assessment.
+                    </p>
                   </section>
                 ) : (
                   <section className="alert-bento-calm card" aria-label="No open alerts">
@@ -1386,13 +1391,20 @@ function CaregiverDashboard({
                             </p>
                           )}
                           {med.schedules && med.schedules.length > 0 ? (
-                            <div className="time-pill-row">
+                            <div>
                               {med.schedules.flatMap((sched) =>
-                                sched.timesLocal.map((t) => (
-                                  <span key={`${sched.id}-${t}`} className="dose-time-pill">
-                                    <Icon name="clock" size={14} /> {formatTime(t)}
-                                  </span>
-                                )),
+                                sched.frequency !== "daily" ? (
+                                  <p className="auth-error" key={sched.id}>
+                                    Unsupported recurrence ({sched.frequency}); reminders are not
+                                    generated.
+                                  </p>
+                                ) : (
+                                  sched.timesLocal.map((t) => (
+                                    <span key={`${sched.id}-${t}`} className="dose-time-pill">
+                                      <Icon name="clock" size={14} /> {formatTime(t)}
+                                    </span>
+                                  ))
+                                ),
                               )}
                             </div>
                           ) : (
@@ -1430,6 +1442,11 @@ function MedicinesScreen({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [showAddModal, setShowAddModal] = useState(false);
+  const [editingSchedule, setEditingSchedule] = useState<{
+    medicineId: string;
+    schedule: MedicineSchedule;
+  } | null>(null);
+  const [actionMedicineId, setActionMedicineId] = useState<string | null>(null);
   const [consentLoading, setConsentLoading] = useState(false);
 
   // Form state
@@ -1438,6 +1455,7 @@ function MedicinesScreen({
   const [notes, setNotes] = useState("");
   const [selectedTimes, setSelectedTimes] = useState<string[]>(["08:00"]);
   const [customTime, setCustomTime] = useState("");
+  const [dailyConfirmation, setDailyConfirmation] = useState(false);
   const [startsOn, setStartsOn] = useState(() => new Date().toISOString().slice(0, 10));
   const [hasEndDate, setHasEndDate] = useState(false);
   const [endsOn, setEndsOn] = useState("");
@@ -1515,12 +1533,16 @@ function MedicinesScreen({
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     setFormError("");
-    if (!name.trim()) {
+    if (!editingSchedule && !name.trim()) {
       setFormError("Please enter the medicine name.");
       return;
     }
     if (selectedTimes.length === 0) {
       setFormError("Please select at least one daily dose time.");
+      return;
+    }
+    if (!dailyConfirmation) {
+      setFormError("Confirm this medicine is prescribed to be taken daily.");
       return;
     }
     if (hasEndDate && endsOn && endsOn < startsOn) {
@@ -1534,6 +1556,29 @@ function MedicinesScreen({
         await recordConsent(session);
         const updated = await getProfile(session);
         onProfileUpdated(updated);
+      }
+
+      if (editingSchedule) {
+        const updatedSchedule = await updateSchedule(
+          session,
+          editingSchedule.medicineId,
+          editingSchedule.schedule.id,
+          {
+            timesLocal: selectedTimes,
+            frequency: "daily",
+            startsOn,
+            endsOn: hasEndDate && endsOn ? endsOn : undefined,
+          },
+        );
+        setSchedulesMap((prev) => ({
+          ...prev,
+          [editingSchedule.medicineId]: (prev[editingSchedule.medicineId] ?? []).map((item) =>
+            item.id === updatedSchedule.id ? updatedSchedule : item,
+          ),
+        }));
+        setShowAddModal(false);
+        setEditingSchedule(null);
+        return;
       }
 
       const newMed = await createMedicine(session, {
@@ -1550,15 +1595,14 @@ function MedicinesScreen({
       });
 
       setMedicines((prev) => [...prev, newMed]);
-      setSchedulesMap((prev) => ({
-        ...prev,
-        [newMed.id]: [newSchedule],
-      }));
+      setSchedulesMap((prev) => ({ ...prev, [newMed.id]: [newSchedule] }));
 
       setName("");
       setDosage("");
       setNotes("");
       setSelectedTimes(["08:00"]);
+      setCustomTime("");
+      setDailyConfirmation(false);
       setHasEndDate(false);
       setEndsOn("");
       setShowAddModal(false);
@@ -1566,10 +1610,58 @@ function MedicinesScreen({
       if (cause instanceof ApiError && cause.code === "consent_required") {
         setFormError("Consent is required before scheduling medicines. Tap 'Give Consent' above.");
       } else {
-        setFormError("Failed to save medicine. Please check the fields and try again.");
+        setFormError(
+          editingSchedule
+            ? "Failed to save the schedule. Please check the fields and try again."
+            : "Failed to save medicine. Please check the fields and try again.",
+        );
       }
     } finally {
       setSubmitting(false);
+    }
+  };
+
+  const editSchedule = (medicineId: string, schedule: MedicineSchedule) => {
+    setEditingSchedule({ medicineId, schedule });
+    setSelectedTimes(schedule.timesLocal);
+    setDailyConfirmation(schedule.frequency === "daily");
+    setStartsOn(schedule.startsOn);
+    setHasEndDate(schedule.endsOn !== null);
+    setEndsOn(schedule.endsOn ?? "");
+    setFormError("");
+    setShowAddModal(true);
+  };
+
+  const startNewMedicine = () => {
+    setEditingSchedule(null);
+    setName("");
+    setDosage("");
+    setNotes("");
+    setSelectedTimes(["08:00"]);
+    setDailyConfirmation(false);
+    setStartsOn(new Date().toISOString().slice(0, 10));
+    setHasEndDate(false);
+    setEndsOn("");
+    setFormError("");
+    setShowAddModal(true);
+  };
+
+  const removeMedicine = async (medicine: Medicine) => {
+    if (!window.confirm(`Delete ${medicine.name} and stop its future reminders?`)) return;
+    setActionMedicineId(medicine.id);
+    setError("");
+    try {
+      await deleteMedicine(session, medicine.id);
+      setMedicines((current) => current.filter((item) => item.id !== medicine.id));
+      setSchedulesMap((current) => {
+        const next = { ...current };
+        delete next[medicine.id];
+        return next;
+      });
+    } catch {
+      setError("Could not delete this medicine. Please try again.");
+    } finally {
+      setActionMedicineId(null);
     }
   };
 
@@ -1582,11 +1674,7 @@ function MedicinesScreen({
             <h1>Your Medicines</h1>
           </div>
           <div className="meds-header-action">
-            <button
-              className="add-btn-pill"
-              onClick={() => setShowAddModal(true)}
-              aria-label="Add a medicine"
-            >
+            <button className="add-btn-pill" onClick={startNewMedicine} aria-label="Add a medicine">
               <Icon name="plus" size={18} /> Add
             </button>
           </div>
@@ -1626,7 +1714,7 @@ function MedicinesScreen({
               Keep your daily doses and schedules together in one clear place. You'll get timely
               reminders for each dose.
             </p>
-            <button className="primary-action" onClick={() => setShowAddModal(true)}>
+            <button className="primary-action" onClick={startNewMedicine}>
               <Icon name="plus" size={20} /> Add Your First Medicine
             </button>
           </section>
@@ -1653,10 +1741,23 @@ function MedicinesScreen({
 
                   <div>
                     <div className="schedule-times-header">
-                      <span>Daily Dose Times</span>
-                      <span>Daily</span>
+                      <span>
+                        {!latestSchedule || latestSchedule.frequency === "daily"
+                          ? "Daily Dose Times"
+                          : "Schedule"}
+                      </span>
+                      <span>
+                        {!latestSchedule || latestSchedule.frequency === "daily"
+                          ? "Daily"
+                          : "Unsupported"}
+                      </span>
                     </div>
-                    {latestSchedule && latestSchedule.timesLocal?.length > 0 ? (
+                    {latestSchedule && latestSchedule.frequency !== "daily" ? (
+                      <p className="auth-error">
+                        Unsupported recurrence ({latestSchedule.frequency}); reminders are not
+                        generated. Edit this to a daily schedule to resume reminders.
+                      </p>
+                    ) : latestSchedule && latestSchedule.timesLocal?.length > 0 ? (
                       <div className="time-pill-row" style={{ marginTop: 8 }}>
                         {latestSchedule.timesLocal.map((time) => (
                           <span key={time} className="dose-time-pill">
@@ -1678,6 +1779,25 @@ function MedicinesScreen({
                       </span>
                     </div>
                   )}
+                  <div className="medicine-card-actions">
+                    {latestSchedule && (
+                      <button
+                        className="secondary-btn"
+                        onClick={() => editSchedule(med.id, latestSchedule)}
+                      >
+                        {latestSchedule.frequency === "daily"
+                          ? "Edit daily schedule"
+                          : "Replace with daily schedule"}
+                      </button>
+                    )}
+                    <button
+                      className="danger-btn"
+                      disabled={actionMedicineId === med.id}
+                      onClick={() => removeMedicine(med)}
+                    >
+                      {actionMedicineId === med.id ? "Deleting…" : "Delete medicine"}
+                    </button>
+                  </div>
                 </section>
               );
             })}
@@ -1686,7 +1806,13 @@ function MedicinesScreen({
       </div>
 
       {showAddModal && (
-        <div className="modal-backdrop" onClick={() => setShowAddModal(false)}>
+        <div
+          className="modal-backdrop"
+          onClick={() => {
+            setShowAddModal(false);
+            setEditingSchedule(null);
+          }}
+        >
           <div
             className="modal-sheet"
             onClick={(e) => e.stopPropagation()}
@@ -1694,10 +1820,13 @@ function MedicinesScreen({
             aria-labelledby="modal-title"
           >
             <div className="modal-header">
-              <h2 id="modal-title">Add Medicine</h2>
+              <h2 id="modal-title">{editingSchedule ? "Edit Daily Schedule" : "Add Medicine"}</h2>
               <button
                 className="close-btn"
-                onClick={() => setShowAddModal(false)}
+                onClick={() => {
+                  setShowAddModal(false);
+                  setEditingSchedule(null);
+                }}
                 aria-label="Close"
               >
                 <Icon name="x" size={20} />
@@ -1705,48 +1834,69 @@ function MedicinesScreen({
             </div>
 
             <form className="modal-form" onSubmit={handleSubmit}>
-              <div className="form-group">
-                <label htmlFor="med-name">Medicine Name *</label>
-                <input
-                  id="med-name"
-                  type="text"
-                  placeholder="e.g. Metformin, Amlodipine"
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  required
-                  maxLength={120}
-                  autoFocus
-                />
-              </div>
+              {!editingSchedule && (
+                <div className="form-group">
+                  <label htmlFor="med-name">Medicine Name *</label>
+                  <input
+                    id="med-name"
+                    type="text"
+                    placeholder="e.g. Metformin, Amlodipine"
+                    value={name}
+                    onChange={(e) => setName(e.target.value)}
+                    required
+                    maxLength={120}
+                    autoFocus
+                  />
+                </div>
+              )}
 
-              <div className="form-group">
-                <label htmlFor="med-dosage">Dosage / Strength</label>
-                <input
-                  id="med-dosage"
-                  type="text"
-                  placeholder="e.g. 500mg, 1 tablet"
-                  value={dosage}
-                  onChange={(e) => setDosage(e.target.value)}
-                  maxLength={60}
-                />
-              </div>
+              {!editingSchedule && (
+                <div className="form-group">
+                  <label htmlFor="med-dosage">Dosage / Strength</label>
+                  <input
+                    id="med-dosage"
+                    type="text"
+                    placeholder="e.g. 500mg, 1 tablet"
+                    value={dosage}
+                    onChange={(e) => setDosage(e.target.value)}
+                    maxLength={60}
+                  />
+                </div>
+              )}
 
-              <div className="form-group">
-                <label htmlFor="med-notes">Instructions / Notes</label>
-                <textarea
-                  id="med-notes"
-                  placeholder="e.g. Take after lunch with a glass of water"
-                  value={notes}
-                  onChange={(e) => setNotes(e.target.value)}
-                  maxLength={500}
-                />
-              </div>
+              {!editingSchedule && (
+                <div className="form-group">
+                  <label htmlFor="med-notes">Instructions / Notes</label>
+                  <textarea
+                    id="med-notes"
+                    placeholder="e.g. Take after lunch with a glass of water"
+                    value={notes}
+                    onChange={(e) => setNotes(e.target.value)}
+                    maxLength={500}
+                  />
+                </div>
+              )}
 
               <div className="form-group">
                 <label>Daily Dose Times *</label>
                 <p className="field-hint" style={{ margin: "0 0 6px" }}>
-                  Select when you take this medicine every day:
+                  Daily schedules only. Weekly and as-needed medicines are unsupported; do not enter
+                  them as daily.
                 </p>
+                <label
+                  htmlFor="daily-confirmation"
+                  style={{ display: "flex", alignItems: "flex-start", gap: 8, cursor: "pointer" }}
+                >
+                  <input
+                    id="daily-confirmation"
+                    type="checkbox"
+                    checked={dailyConfirmation}
+                    onChange={(e) => setDailyConfirmation(e.target.checked)}
+                    required
+                    style={{ width: 18, height: 18, minHeight: "auto", marginTop: 2 }}
+                  />
+                  <span>I confirm this medicine is prescribed to be taken daily.</span>
+                </label>
                 <div className="preset-time-row">
                   {[
                     ["08:00", "Morning (8:00 AM)"],
@@ -1835,8 +1985,11 @@ function MedicinesScreen({
               <button className="primary-action" type="submit" disabled={submitting}>
                 {submitting ? (
                   <>
-                    <span className="spinner" /> Saving Medicine…
+                    <span className="spinner" />
+                    {editingSchedule ? "Saving Schedule…" : "Saving Medicine…"}
                   </>
+                ) : editingSchedule ? (
+                  "Save Schedule"
                 ) : (
                   "Save Medicine & Schedule"
                 )}
@@ -2132,8 +2285,9 @@ function ProfileScreen({
           </div>
 
           <p style={{ margin: 0, color: "var(--muted)", fontSize: 14, lineHeight: 1.45 }}>
-            Caregivers you approve can check your daily adherence and receive Telegram alerts if you
-            miss 3 consecutive doses. You can revoke their access at any time.
+            Caregivers you approve can check your daily adherence and receive Telegram alerts after
+            three consecutive scheduled dose events are marked missed. This count is not a medical
+            assessment. You can revoke their access at any time.
           </p>
 
           {inviteData && (
@@ -2279,9 +2433,9 @@ function SimpleScreen({
   const content: Record<string, { title: string; text: string; icon: IconName; action: string }> = {
     scan: {
       title: "Scan a prescription",
-      text: "Prescription scanning will help you add medicines faster.",
+      text: "Experimental and unavailable: no scan service is configured, and extracted details are not accuracy-validated. Review medicine instructions with your doctor or pharmacist and add entries manually.",
       icon: "scan",
-      action: "Choose a photo",
+      action: "Add medicines manually",
     },
   };
   const item = content[screen] ?? content.scan;
@@ -2307,10 +2461,7 @@ function SimpleScreen({
           </span>
           <h2>{item.title}</h2>
           <p>{item.text}</p>
-          <button
-            className="primary-action"
-            onClick={() => alert("Prescription scanning will be connected in a later step.")}
-          >
+          <button className="primary-action" onClick={() => navigate("medicines")}>
             <Icon name={item.icon} size={20} />
             {item.action}
           </button>

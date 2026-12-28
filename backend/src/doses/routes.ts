@@ -65,7 +65,8 @@ export async function registerDoseRoutes(app: FastifyInstance, deps: AppDeps): P
            FROM dose_events d
            JOIN schedules s ON s.id = d.schedule_id
            JOIN medicines m ON m.id = s.medicine_id
-          WHERE m.patient_id = $1 AND m.deleted_at IS NULL
+          WHERE m.patient_id = $1 AND m.deleted_at IS NULL AND s.frequency = 'daily'
+            AND d.status <> 'cancelled'
             AND (d.scheduled_time AT TIME ZONE $2::text)::date = $3::date
           ORDER BY d.scheduled_time, m.name`,
         [patientId, generated.timeZone, generated.date],
@@ -97,6 +98,8 @@ export async function registerDoseRoutes(app: FastifyInstance, deps: AppDeps): P
              JOIN schedules s ON s.id = d.schedule_id
              JOIN medicines m ON m.id = s.medicine_id
             WHERE d.id = $1 AND m.patient_id = $2 AND m.deleted_at IS NULL
+              AND s.frequency = 'daily'
+              AND d.status <> 'cancelled'
             FOR UPDATE OF d`,
           [request.params.id, request.userId],
         );
@@ -162,6 +165,8 @@ export async function registerDoseRoutes(app: FastifyInstance, deps: AppDeps): P
          JOIN medicines m ON m.id = s.medicine_id
         WHERE m.patient_id = $1
           AND m.deleted_at IS NULL
+          AND s.frequency = 'daily'
+          AND d.status <> 'cancelled'
           AND (d.scheduled_time AT TIME ZONE $2::text)::date BETWEEN ($3::date - 6) AND $3::date
         ORDER BY d.scheduled_time`,
       [patientId, timeZone, todayDate],

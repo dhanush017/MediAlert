@@ -58,6 +58,11 @@ function addDays(date: string, days: number): string {
   return next.toISOString().slice(0, 10);
 }
 
+export function shiftLocalDate(date: string, days: number): string {
+  if (!DATE_PATTERN.test(date)) throw new Error("dates must be YYYY-MM-DD");
+  return addDays(date, days);
+}
+
 /**
  * Lists the doses a schedule produces between fromDate and toDate (both inclusive, YYYY-MM-DD in
  * the patient's local calendar). Each dose time is converted using the patient's timezone.
